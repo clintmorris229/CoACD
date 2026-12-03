@@ -64,6 +64,65 @@ namespace quickhull {
 		VertexDataSource<T> vertexDataSource(pointCloud);
 		return getConvexHull(vertexDataSource,CCW,useOriginalIndices,flag,epsilon);
 	}
+
+	template<typename T>
+	double QuickHull<T>::getConvexHullVolume(const std::vector<Vector3<T>>& pointCloud, bool& flag, T epsilon) {
+		VertexDataSource<T> vertexDataSource(pointCloud);
+		flag = buildMesh(vertexDataSource, true, false, epsilon);
+		if (!flag) {
+			return 0.0;
+		}
+		const size_t numFaces = m_mesh.m_faces.size();
+		m_volFaceProcessed.assign(numFaces, 0);
+		m_volFaceStack.clear();
+		for (size_t i = 0; i < numFaces; i++) {
+			if (!m_mesh.m_faces[i].isDisabled()) {
+				m_volFaceStack.push_back(i);
+				break;
+			}
+		}
+		double vol = 0.0;
+		while (!m_volFaceStack.empty()) {
+			const size_t top = m_volFaceStack.back();
+			m_volFaceStack.pop_back();
+			if (m_volFaceProcessed[top]) {
+				continue;
+			}
+			m_volFaceProcessed[top] = 1;
+			const auto& face = m_mesh.m_faces[top];
+			const size_t he0 = face.m_he;
+			const size_t he1 = m_mesh.m_halfEdges[he0].m_next;
+			const size_t he2 = m_mesh.m_halfEdges[he1].m_next;
+			const size_t adj[3] = {
+				m_mesh.m_halfEdges[m_mesh.m_halfEdges[he0].m_opp].m_face,
+				m_mesh.m_halfEdges[m_mesh.m_halfEdges[he1].m_opp].m_face,
+				m_mesh.m_halfEdges[m_mesh.m_halfEdges[he2].m_opp].m_face
+			};
+			for (size_t a : adj) {
+				if (!m_volFaceProcessed[a] && !m_mesh.m_faces[a].isDisabled()) {
+					m_volFaceStack.push_back(a);
+				}
+			}
+			const size_t v0 = m_mesh.m_halfEdges[he0].m_endVertex;
+			const size_t v1 = m_mesh.m_halfEdges[he1].m_endVertex;
+			const size_t v2 = m_mesh.m_halfEdges[he2].m_endVertex;
+			// Matches ConvexHull(CCW=true) + ComputeCH reversal: (v1, v2, v0).
+			const auto& q1 = m_vertexData[v1];
+			const auto& q2 = m_vertexData[v2];
+			const auto& q3 = m_vertexData[v0];
+			const double p1x = q1.x, p1y = q1.y, p1z = q1.z;
+			const double p2x = q2.x, p2y = q2.y, p2z = q2.z;
+			const double p3x = q3.x, p3y = q3.y, p3z = q3.z;
+			const double v321 = p3x * p2y * p1z;
+			const double v231 = p2x * p3y * p1z;
+			const double v312 = p3x * p1y * p2z;
+			const double v132 = p1x * p3y * p2z;
+			const double v213 = p2x * p1y * p3z;
+			const double v123 = p1x * p2y * p3z;
+			vol += (1.0 / 6.0) * (-v321 + v231 + v312 - v132 - v213 + v123);
+		}
+		return vol;
+	}
 	
 	template<typename T>
 	ConvexHull<T> QuickHull<T>::getConvexHull(const Vector3<T>* vertexData, size_t vertexCount, bool CCW, bool useOriginalIndices, bool& flag, T epsilon) {

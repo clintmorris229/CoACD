@@ -54,9 +54,7 @@ namespace coacd
         initial_part = _initial_part;
         ori_mesh_area = MeshArea(initial_part);
         ori_mesh_volume = MeshVolume(initial_part);
-        Model ch;
-        initial_part.ComputeAPX(ch);
-        ori_meshCH_volume = MeshVolume(ch);
+        ori_meshCH_volume = ComputeCHVolume(initial_part);
         current_cost = 0; // accumulated score
     }
     State::State(Params _params, vector<double> &_current_costs, vector<Part> &_current_parts, Model &_initial_part)
@@ -71,9 +69,7 @@ namespace coacd
         initial_part = _initial_part;
         ori_mesh_area = MeshArea(initial_part);
         ori_mesh_volume = MeshVolume(initial_part);
-        Model ch;
-        initial_part.ComputeAPX(ch);
-        ori_meshCH_volume = MeshVolume(ch);
+        ori_meshCH_volume = ComputeCHVolume(initial_part);
         current_cost = 0;
     }
     State State::operator=(const State &_state)
@@ -130,7 +126,7 @@ namespace coacd
     {
         // choose the mesh with highest score and pick one available move
         Plane cutting_plane = one_move(worst_part_idx);
-        Model pos, neg, posCH, negCH;
+        Model pos, neg;
         double cut_area;
         bool flag = Clip(current_parts[worst_part_idx].current_mesh, pos, neg, cutting_plane, cut_area);
         if (!flag)
@@ -153,10 +149,8 @@ namespace coacd
                     _current_parts.push_back(current_parts[i]);
                 }
             }
-            pos.ComputeAPX(posCH);
-            neg.ComputeAPX(negCH);
-            double cost_pos = ComputeRv(pos, posCH, params.rv_k);
-            double cost_neg = ComputeRv(neg, negCH, params.rv_k);
+            double cost_pos = ComputeRvCH(pos, params.rv_k);
+            double cost_neg = ComputeRvCH(neg, params.rv_k);
             Part part_pos(params, pos);
             Part part_neg(params, neg);
             _current_parts.push_back(part_pos);
@@ -271,17 +265,15 @@ namespace coacd
         Model ch;
         m.ComputeAPX(ch);
 
-        Model pos, neg, posCH, negCH;
+        Model pos, neg;
         flag = Clip(m, pos, neg, first_plane, tmp);
         if (!flag)
         {
             final_cost = INF;
             return false;
         }
-        pos.ComputeAPX(posCH);
-        neg.ComputeAPX(negCH);
-        double pos_cost = ComputeRv(pos, posCH, params.rv_k);
-        double neg_cost = ComputeRv(neg, negCH, params.rv_k);
+        double pos_cost = ComputeRvCH(pos, params.rv_k);
+        double neg_cost = ComputeRvCH(neg, params.rv_k);
         scores.push_back(pos_cost);
         scores.push_back(neg_cost);
         parts.push_back(pos);
@@ -296,17 +288,15 @@ namespace coacd
         int N = (int)best_path.size();
         for (int i = 1; i < N; i++)
         {
-            Model _pos, _neg, _posCH, _negCH;
+            Model _pos, _neg;
             flag = Clip(parts[worst_idx], _pos, _neg, best_path[N - 1 - i], tmp);
             if (!flag)
             {
                 final_cost = INF;
                 return false;
             }
-            _pos.ComputeAPX(_posCH);
-            _neg.ComputeAPX(_negCH);
-            double _pos_cost = ComputeRv(_pos, _posCH, params.rv_k);
-            double _neg_cost = ComputeRv(_neg, _negCH, params.rv_k);
+            double _pos_cost = ComputeRvCH(_pos, params.rv_k);
+            double _neg_cost = ComputeRvCH(_neg, params.rv_k);
 
             vector<double> _scores;
             vector<Model> _parts;
@@ -642,7 +632,7 @@ namespace coacd
         bool flag;
         for (int i = 0; i < (int)planes.size(); i++)
         {
-            Model pos, neg, posCH, negCH;
+            Model pos, neg;
 
             flag = Clip(m, pos, neg, planes[i], cut_area);
             double H;
@@ -653,10 +643,9 @@ namespace coacd
                 if (pos.points.size() <= 0 || neg.points.size() <= 0)
                     continue;
 
-                pos.ComputeAPX(posCH);
-                neg.ComputeAPX(negCH);
-
-                H = ComputeTotalRv(m, pos, posCH, neg, negCH, params.rv_k, planes[i]);
+                double h_pos = ComputeRvCH(pos, params.rv_k);
+                double h_neg = ComputeRvCH(neg, params.rv_k);
+                H = max(h_pos, h_neg);
             }
 
             if (H < H_min)
@@ -725,7 +714,7 @@ namespace coacd
             }
             ComputeBestRvClippingPlane(current_state.current_parts[current_state.worst_part_idx].current_mesh, params, planes, bestplane, bestcost);
 
-            Model pos, neg, posCH, negCH;
+            Model pos, neg;
             bool clipf = Clip(current_state.current_parts[current_state.worst_part_idx].current_mesh, pos, neg, bestplane, cut_area);
             if (!clipf)
                 throw runtime_error("Wrong MCTS clip proposal!");
@@ -740,10 +729,8 @@ namespace coacd
                     _current_parts.push_back(current_state.current_parts[i]);
                 }
             }
-            pos.ComputeAPX(posCH);
-            neg.ComputeAPX(negCH);
-            double cost_pos = ComputeRv(pos, posCH, params.rv_k);
-            double cost_neg = ComputeRv(neg, negCH, params.rv_k);
+            double cost_pos = ComputeRvCH(pos, params.rv_k);
+            double cost_neg = ComputeRvCH(neg, params.rv_k);
 
             Part part_pos(params, pos);
             Part part_neg(params, neg);
@@ -848,9 +835,8 @@ namespace coacd
     Node *MonteCarloTreeSearch(Params &params, Node *node, vector<Plane> &best_path)
     {
         int computation_budget = params.mcts_iteration;
-        Model initial_mesh = node->get_state()->current_parts[0].current_mesh, initial_ch;
-        initial_mesh.ComputeAPX(initial_ch);
-        double cost = ComputeRv(initial_mesh, initial_ch, params.rv_k) / params.mcts_max_depth;
+        Model initial_mesh = node->get_state()->current_parts[0].current_mesh;
+        double cost = ComputeRvCH(initial_mesh, params.rv_k) / params.mcts_max_depth;
         vector<Plane> current_path;
 
         for (int i = 0; i < computation_budget; i++)

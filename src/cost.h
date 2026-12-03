@@ -15,6 +15,8 @@
 namespace coacd
 {
     double ComputeRv(Model &tmesh1, Model &tmesh2, double k, double epsilon = 0.0001);
+    double ComputeCHVolume(Model &mesh);
+    double ComputeRvCH(Model &mesh, double k, double epsilon = 0.0001);
     double ComputeRv(Model &cvx1, Model &cvx2, Model &cvxCH, double k, double epsilon = 0.0001);
     double ComputeHb(Model &tmesh1, Model &tmesh2, unsigned int resolution, unsigned int seed, bool flag = false);
     double ComputeHb(Model &cvx1, Model &cvx2, Model &cvxCH, unsigned int resolution, unsigned int seed);
