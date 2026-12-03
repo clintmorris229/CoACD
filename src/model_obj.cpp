@@ -173,6 +173,38 @@ namespace coacd
         }
     }
 
+    double ComputeCHVolume(Model &mesh)
+    {
+        bool flag = true;
+        thread_local quickhull::QuickHull<float> qh;
+        thread_local vector<quickhull::Vector3<float>> pointCloud;
+        const size_t n = mesh.points.size();
+        pointCloud.resize(n);
+        for (size_t i = 0; i < n; i++)
+        {
+            pointCloud[i] = quickhull::Vector3<float>(
+                static_cast<float>(mesh.points[i][0]),
+                static_cast<float>(mesh.points[i][1]),
+                static_cast<float>(mesh.points[i][2]));
+        }
+        double vol = qh.getConvexHullVolume(pointCloud, flag);
+        if (!flag)
+        {
+            Model convex;
+            mesh.ComputeVCH(convex);
+            return MeshVolume(convex);
+        }
+        return vol;
+    }
+
+    double ComputeRvCH(Model &mesh, double k)
+    {
+        constexpr double Pi = 3.14159265;
+        double v1 = MeshVolume(mesh);
+        double v2 = ComputeCHVolume(mesh);
+        return pow(3 * fabs(v1 - v2) / (4 * Pi), 1.0 / 3) * k;
+    }
+
     void Model::ComputeVCH(Model &convex)
     {
         btConvexHullComputer ch;

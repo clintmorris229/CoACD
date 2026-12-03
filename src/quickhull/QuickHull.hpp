@@ -1,5 +1,6 @@
 #ifndef QUICKHULL_HPP_
 #define QUICKHULL_HPP_
+#include <cstdint>
 #include <deque>
 #include <vector>
 #include <array>
@@ -84,6 +85,8 @@ namespace quickhull {
 		};
 		std::vector<FaceData> m_possiblyVisibleFaces;
 		std::deque<size_t> m_faceList;
+		std::vector<std::uint8_t> m_volFaceProcessed;
+		std::vector<size_t> m_volFaceStack;
 
 		// Create a half edge mesh representing the base tetrahedron from which the QuickHull iteration proceeds. m_extremeValues must be properly set up when this is called.
 		void setupInitialTetrahedron(bool& flag);
@@ -129,6 +132,13 @@ namespace quickhull {
 											bool useOriginalIndices,
 											bool& flag,
 											FloatType eps = defaultEps<FloatType>());
+
+		// Computes the signed volume of the convex hull directly from the half-edge
+		// mesh in the same DFS face traversal order as ConvexHull, avoiding vertex
+		// compaction and unordered_map allocations.
+		double getConvexHullVolume(const std::vector<Vector3<FloatType>>& pointCloud,
+								   bool& flag,
+								   FloatType eps = defaultEps<FloatType>());
 		
 		// Computes convex hull for a given point cloud.
 		// Params:
