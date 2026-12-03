@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <utility>
 #include "mcts.h"
 #include "process.h"
 
@@ -7,18 +8,19 @@ namespace coacd
     Part::Part(Params _params, Model mesh)
     {
         params = _params;
-        current_mesh = mesh;
+        mesh_ptr = std::make_shared<PartMesh>();
+        mesh_ptr->mesh = std::move(mesh);
         next_choice = 0;
-        ComputeAxesAlignedClippingPlanes(mesh, params.mcts_nodes, available_moves, true);
+        ComputeAxesAlignedClippingPlanes(mesh_ptr->mesh, params.mcts_nodes, available_moves, true);
     }
-    Part Part::operator=(const Part &_part)
+    Part::Part(Params _params, std::shared_ptr<PartMesh> _mesh_ptr)
     {
-        params = _part.params;
-        current_mesh = _part.current_mesh;
-        next_choice = _part.next_choice;
-        available_moves = _part.available_moves;
-
-        return (*this);
+        if (!_mesh_ptr)
+            throw std::invalid_argument("Part mesh_ptr must not be null");
+        params = _params;
+        mesh_ptr = std::move(_mesh_ptr);
+        next_choice = 0;
+        ComputeAxesAlignedClippingPlanes(mesh_ptr->mesh, params.mcts_nodes, available_moves, true);
     }
     Plane Part::get_one_move()
     {
@@ -50,16 +52,29 @@ namespace coacd
         worst_part_idx = 0;
         Part p(params, _initial_part);
         current_costs.push_back(INF); // costs for every part
-        current_parts.push_back(p);
-        initial_part = _initial_part;
-        ori_mesh_area = MeshArea(initial_part);
-        ori_mesh_volume = MeshVolume(initial_part);
+        current_parts.push_back(std::move(p));
+        ori_mesh_area = 0;
+        ori_mesh_volume = MeshVolume(_initial_part);
         Model ch;
-        initial_part.ComputeAPX(ch);
+        _initial_part.ComputeAPX(ch);
         ori_meshCH_volume = MeshVolume(ch);
         current_cost = 0; // accumulated score
     }
-    State::State(Params _params, vector<double> &_current_costs, vector<Part> &_current_parts, Model &_initial_part)
+    State::State(Params _params, vector<double> &&_current_costs, vector<Part> &&_current_parts, const State &parent)
+    {
+        params = _params;
+        terminal_threshold = params.threshold;
+        current_score = INF;
+        current_round = 0;
+        current_costs = std::move(_current_costs);
+        current_parts = std::move(_current_parts);
+        worst_part_idx = 0;
+        ori_mesh_area = parent.ori_mesh_area;
+        ori_mesh_volume = parent.ori_mesh_volume;
+        ori_meshCH_volume = parent.ori_meshCH_volume;
+        current_cost = 0;
+    }
+    State::State(Params _params, const vector<double> &_current_costs, const vector<Part> &_current_parts, const State &parent)
     {
         params = _params;
         terminal_threshold = params.threshold;
@@ -68,31 +83,10 @@ namespace coacd
         current_costs = _current_costs;
         current_parts = _current_parts;
         worst_part_idx = 0;
-        initial_part = _initial_part;
-        ori_mesh_area = MeshArea(initial_part);
-        ori_mesh_volume = MeshVolume(initial_part);
-        Model ch;
-        initial_part.ComputeAPX(ch);
-        ori_meshCH_volume = MeshVolume(ch);
+        ori_mesh_area = parent.ori_mesh_area;
+        ori_mesh_volume = parent.ori_mesh_volume;
+        ori_meshCH_volume = parent.ori_meshCH_volume;
         current_cost = 0;
-    }
-    State State::operator=(const State &_state)
-    {
-        params = _state.params;
-        terminal_threshold = _state.terminal_threshold;
-        current_value = _state.current_value;
-        current_cost = _state.current_cost;
-        current_score = _state.current_score;
-        current_round = _state.current_round;
-        current_costs = _state.current_costs;
-        current_parts = _state.current_parts;
-        worst_part_idx = _state.worst_part_idx;
-        initial_part = _state.initial_part;
-        ori_mesh_area = _state.ori_mesh_area;
-        ori_mesh_volume = _state.ori_mesh_volume;
-        ori_meshCH_volume = _state.ori_meshCH_volume;
-
-        return (*this);
     }
 
     void State::set_current_value(pair<Plane, int> value)
@@ -132,10 +126,10 @@ namespace coacd
         Plane cutting_plane = one_move(worst_part_idx);
         Model pos, neg, posCH, negCH;
         double cut_area;
-        bool flag = Clip(current_parts[worst_part_idx].current_mesh, pos, neg, cutting_plane, cut_area);
+        bool flag = Clip(current_parts[worst_part_idx].mesh_ptr->mesh, pos, neg, cutting_plane, cut_area);
         if (!flag)
         {
-            State next_state(params, current_costs, current_parts, initial_part);
+            State next_state(params, current_costs, current_parts, *this);
             next_state.current_cost = INF;
             next_state.current_round = params.mcts_max_depth;
 
@@ -145,6 +139,8 @@ namespace coacd
         {
             vector<double> _current_costs;
             vector<Part> _current_parts;
+            _current_costs.reserve(current_parts.size() + 1);
+            _current_parts.reserve(current_parts.size() + 1);
             for (int i = 0; i < (int)current_parts.size(); i++)
             {
                 if (i != worst_part_idx)
@@ -157,16 +153,12 @@ namespace coacd
             neg.ComputeAPX(negCH);
             double cost_pos = ComputeRv(pos, posCH, params.rv_k);
             double cost_neg = ComputeRv(neg, negCH, params.rv_k);
-            Part part_pos(params, pos);
-            Part part_neg(params, neg);
-            _current_parts.push_back(part_pos);
-            _current_parts.push_back(part_neg);
+            _current_parts.emplace_back(params, std::move(pos));
+            _current_parts.emplace_back(params, std::move(neg));
             _current_costs.push_back(cost_pos);
             _current_costs.push_back(cost_neg);
 
-            State next_state(params, _current_costs, _current_parts, initial_part);
-            _current_costs.clear();
-            _current_parts.clear();
+            State next_state(params, std::move(_current_costs), std::move(_current_parts), *this);
 
             next_state.current_value = make_pair(cutting_plane, worst_part_idx);
             double single_reward = next_state.compute_reward();
@@ -204,8 +196,7 @@ namespace coacd
     }
     void Node::set_state(State _state)
     {
-        state = new State(params);
-        *state = _state;
+        state = new State(std::move(_state));
     }
     State *Node::get_state()
     {
@@ -715,48 +706,50 @@ namespace coacd
 
         while (current_state.is_terminal() == false)
         {
-            vector<Plane> planes;
-            Plane bestplane;
-            double bestcost, cut_area;
-            ComputeAxesAlignedClippingPlanes(current_state.current_parts[current_state.worst_part_idx].current_mesh, MCTS_RANDOM_CUT, planes);
-            if ((int)planes.size() == 0)
+            Part &worst = current_state.current_parts[current_state.worst_part_idx];
+            RolloutCut &memo = worst.mesh_ptr->rollout;
+            if (!memo.computed)
             {
-                break;
-            }
-            ComputeBestRvClippingPlane(current_state.current_parts[current_state.worst_part_idx].current_mesh, params, planes, bestplane, bestcost);
-
-            Model pos, neg, posCH, negCH;
-            bool clipf = Clip(current_state.current_parts[current_state.worst_part_idx].current_mesh, pos, neg, bestplane, cut_area);
-            if (!clipf)
-                throw runtime_error("Wrong MCTS clip proposal!");
-            current_path.push_back(bestplane);
-            vector<double> _current_costs;
-            vector<Part> _current_parts;
-            for (int i = 0; i < (int)current_state.current_parts.size(); i++)
-            {
-                if (i != current_state.worst_part_idx)
+                vector<Plane> planes;
+                double bestcost, cut_area;
+                ComputeAxesAlignedClippingPlanes(worst.mesh_ptr->mesh, MCTS_RANDOM_CUT, planes);
+                if (planes.empty())
                 {
-                    _current_costs.push_back(current_state.current_costs[i]);
-                    _current_parts.push_back(current_state.current_parts[i]);
+                    memo.has_planes = false;
+                    memo.computed = true;
+                    break;
                 }
+                ComputeBestRvClippingPlane(worst.mesh_ptr->mesh, params, planes, memo.bestplane, bestcost);
+
+                memo.pos_mesh = std::make_shared<PartMesh>();
+                memo.neg_mesh = std::make_shared<PartMesh>();
+                Model posCH, negCH;
+                bool clipf = Clip(worst.mesh_ptr->mesh, memo.pos_mesh->mesh, memo.neg_mesh->mesh, memo.bestplane, cut_area);
+                if (!clipf)
+                    throw runtime_error("Wrong MCTS clip proposal!");
+                memo.pos_mesh->mesh.ComputeAPX(posCH);
+                memo.neg_mesh->mesh.ComputeAPX(negCH);
+                memo.cost_pos = ComputeRv(memo.pos_mesh->mesh, posCH, params.rv_k);
+                memo.cost_neg = ComputeRv(memo.neg_mesh->mesh, negCH, params.rv_k);
+                memo.has_planes = true;
+                memo.computed = true;
             }
-            pos.ComputeAPX(posCH);
-            neg.ComputeAPX(negCH);
-            double cost_pos = ComputeRv(pos, posCH, params.rv_k);
-            double cost_neg = ComputeRv(neg, negCH, params.rv_k);
+            if (!memo.has_planes)
+                break;
 
-            Part part_pos(params, pos);
-            Part part_neg(params, neg);
-            _current_parts.push_back(part_pos);
-            _current_parts.push_back(part_neg);
-            _current_costs.push_back(cost_pos);
-            _current_costs.push_back(cost_neg);
+            current_path.push_back(memo.bestplane);
+            std::shared_ptr<PartMesh> pos_ptr = memo.pos_mesh;
+            std::shared_ptr<PartMesh> neg_ptr = memo.neg_mesh;
+            double cost_pos = memo.cost_pos;
+            double cost_neg = memo.cost_neg;
 
-            current_state.current_costs = _current_costs;
-            current_state.current_parts = _current_parts;
+            current_state.current_costs.erase(current_state.current_costs.begin() + current_state.worst_part_idx);
+            current_state.current_parts.erase(current_state.current_parts.begin() + current_state.worst_part_idx);
 
-            _current_costs.clear();
-            _current_parts.clear();
+            current_state.current_parts.emplace_back(params, std::move(pos_ptr));
+            current_state.current_parts.emplace_back(params, std::move(neg_ptr));
+            current_state.current_costs.push_back(cost_pos);
+            current_state.current_costs.push_back(cost_neg);
 
             current_state_reward = current_state.compute_reward();
             current_state.current_cost += current_state_reward;
@@ -772,7 +765,7 @@ namespace coacd
         State new_state = node->get_state()->get_next_state_with_random_choice();
 
         Node *sub_node = new Node(node->params);
-        sub_node->set_state(new_state);
+        sub_node->set_state(std::move(new_state));
         node->add_child(sub_node);
 
         return sub_node;
@@ -848,9 +841,9 @@ namespace coacd
     Node *MonteCarloTreeSearch(Params &params, Node *node, vector<Plane> &best_path)
     {
         int computation_budget = params.mcts_iteration;
-        Model initial_mesh = node->get_state()->current_parts[0].current_mesh, initial_ch;
-        initial_mesh.ComputeAPX(initial_ch);
-        double cost = ComputeRv(initial_mesh, initial_ch, params.rv_k) / params.mcts_max_depth;
+        State *root_state = node->get_state();
+        constexpr double Pi = 3.14159265;
+        double cost = pow(3 * fabs(root_state->ori_mesh_volume - root_state->ori_meshCH_volume) / (4 * Pi), 1.0 / 3) * params.rv_k / params.mcts_max_depth;
         vector<Plane> current_path;
 
         for (int i = 0; i < computation_budget; i++)
