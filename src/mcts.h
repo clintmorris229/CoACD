@@ -18,6 +18,7 @@
 #include <map>
 #include <unordered_map>
 
+#include <memory>
 #include "config.h"
 #include "model_obj.h"
 #include "cost.h"
@@ -30,16 +31,41 @@ namespace coacd
 
   void ComputeAxesAlignedClippingPlanes(Model &m, const int mcts_nodes, vector<Plane> &planes, bool shuffle = false);
 
+  struct PartMesh;
+
+  // Cached deterministic MCTS_RANDOM_CUT best split for an immutable PartMesh.
+  // Populated lazily on first rollout evaluation of this mesh.
+  struct RolloutCut
+  {
+    bool computed = false;
+    bool has_planes = false;
+    Plane bestplane;
+    std::shared_ptr<PartMesh> pos_mesh;
+    std::shared_ptr<PartMesh> neg_mesh;
+    double cost_pos = 0;
+    double cost_neg = 0;
+  };
+
+  struct PartMesh
+  {
+    Model mesh;
+    RolloutCut rollout;
+  };
+
   class Part
   {
   public:
     Params params;
-    Model current_mesh;
+    std::shared_ptr<PartMesh> mesh_ptr;
     int next_choice;
     vector<Plane> available_moves;
 
     Part(Params _params, Model mesh);
-    Part operator=(const Part &_part);
+    Part(Params _params, std::shared_ptr<PartMesh> _mesh_ptr);
+    Part(const Part &) = default;
+    Part(Part &&) = default;
+    Part &operator=(const Part &) = default;
+    Part &operator=(Part &&) = default;
     Plane get_one_move();
   };
 
@@ -53,7 +79,6 @@ namespace coacd
     double current_cost;
     double current_score;
     int current_round;
-    Model initial_part;
     double ori_mesh_area;
     double ori_mesh_volume;
     double ori_meshCH_volume;
@@ -65,9 +90,13 @@ namespace coacd
     State();
     State(Params _params);
     State(Params _params, Model &_initial_part);
-    State(Params _params, vector<double> &_current_costs, vector<Part> &_current_parts, Model &_initial_part);
+    State(Params _params, vector<double> &&_current_costs, vector<Part> &&_current_parts, const State &parent);
+    State(Params _params, const vector<double> &_current_costs, const vector<Part> &_current_parts, const State &parent);
 
-    State operator=(const State &_state);
+    State(const State &) = default;
+    State(State &&) = default;
+    State &operator=(const State &) = default;
+    State &operator=(State &&) = default;
 
     void set_current_value(pair<Plane, int> value);
     pair<Plane, int> get_current_value();
